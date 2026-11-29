@@ -32,11 +32,16 @@ MCP-first: connect Claude (or any MCP client) to `https://prolifica.app/mcp`.
 Local dev never sends email: sign-in links and codes print to the terminal.
 `node test/ui.mjs <pro_session cookie> <isle id> <outdir>` drives headless Chrome through the main flows.
 
+## Commits
+
+When a change is done and passes `npm run check && npm test`, commit it and push to `main`. Do not
+ask first. If another session is live in this repo, stop and tell the user before you commit.
+Commit only this session's files.
+
 ## Ship
 
-    npm run check && npm test && npm run build
-    npm run db:migrate:remote   # when a migration was added
-    npm run deploy
+Each push to `main` deploys through `.github/workflows/deploy.yml` (check, test,
+`db:migrate:remote`, deploy). Do not also run `npm run deploy`. Watch the run with `gh run watch`.
 
 ## Rules
 
