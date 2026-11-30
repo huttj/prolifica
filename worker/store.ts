@@ -1,9 +1,10 @@
 import { classifyRelation, mergeOnUpdate, pageChanges, pageSimilarity, resolveBindings, type Relation } from '../shared/relation'
+import { anchorKeyOf } from '../shared/anchor'
 import { imagesIn } from '../shared/images'
 import { siteOf } from '../shared/site'
 import { COLLECTION_METHODS, type PageDelta, type SeaChart, type SiteCollector, type SiteDataset, type SiteInfo, type SiteSummary } from '../shared/types'
 import type {
-  Anchor, AnchorState, CollectionMethod, DataDelta, IsleSource, IsleSources, DataKind, DataSource, Dataset, DatasetRef, Evolution, IsleData, IsleDataFile, IsleLinks, EvolutionIsle, EvolutionStep, Isle, IsleSummary, LibraryItem, Lineage, Mark, MarkKind, Person, SlotSpec, TreeNode, Visibility,
+  Anchor, AnchorQuote, AnchorState, CollectionMethod, DataDelta, IsleSource, IsleSources, DataKind, DataSource, Dataset, DatasetRef, Evolution, IsleData, IsleDataFile, IsleLinks, EvolutionIsle, EvolutionStep, Isle, IsleSummary, LibraryItem, Lineage, Mark, MarkKind, Person, SlotSpec, TreeNode, Visibility,
 } from '../shared/types'
 import { appOrigin, islesOrigin, quotaFor, signIsle } from './auth'
 import { Db, sha256Hex, shortId, toPerson, type UserRow } from './db'
@@ -13,6 +14,18 @@ import { ogKey, rectsKey, shotKey } from './shots'
 
 /** A component's name for lineage: "Legend", "legend" and "the legend" are one part; data-pid style ("score-bars") kept as is. */
 export const partName = (s: string) => s.trim().toLowerCase().replace(/^the\s+/, '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'page'
+
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+
+/** A mark's run of text: its words (up to 1000 characters) and which occurrence of them. */
+function cleanQuote(v: unknown): AnchorQuote | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const q = v as AnchorQuote
+  const text = typeof q.text === 'string' ? q.text.replace(/\s+/g, ' ').trim().slice(0, 1000) : ''
+  if (!text) return undefined
+  const nth = Number.isInteger(q.nth) && q.nth > 0 ? Math.min(q.nth, 10000) : 1
+  return { text, nth }
+}
 
 /** Keep a mark's view state small and well-formed; anything else is dropped rather than stored. */
 function cleanState(v: unknown): AnchorState | undefined {
@@ -244,9 +257,6 @@ function parseJson<T>(s: string | null, fallback: T): T {
   }
 }
 
-function anchorKeyOf(anchor: Anchor | null | undefined) {
-  return anchor?.selector?.trim() ?? ''
-}
 
 export class Store {
   private db: Db
@@ -1861,9 +1871,12 @@ export class Store {
     if (!anchor?.selector?.trim()) return null
     return {
       selector: anchor.selector.trim().slice(0, 500),
-      label: anchor.label?.slice(0, 120),
-      tag: anchor.tag?.slice(0, 20),
-      text: anchor.text?.slice(0, 160),
+      label: str(anchor.label)?.slice(0, 120),
+      kind: str(anchor.kind)?.slice(0, 30),
+      tag: str(anchor.tag)?.slice(0, 20),
+      text: str(anchor.text)?.slice(0, 320),
+      contains: str(anchor.contains)?.slice(0, 200),
+      quote: cleanQuote(anchor.quote),
       state: cleanState(anchor.state),
     }
   }

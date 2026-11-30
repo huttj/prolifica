@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { LibraryItem } from '../shared/types'
+import { anchorTitle } from '../shared/anchor'
 import { ago, api, who } from './api'
 import { navigate } from './navigate'
 import { CopyBlock, ErrorBox, Icon, Link, Thumb, useAsync, useSession } from './ui'
@@ -57,7 +58,7 @@ export function Board({ items }: { items: LibraryItem[] }) {
             <div className="meta">
               <div className="row small">
                 {it.mark.kind === 'star' ? <span className="stars"><Icon name="star" filled /></span> : <span>💬</span>}
-                <b className="grow ellipsis">{it.mark.anchor?.label ?? it.isle.title}</b>
+                <b className="grow ellipsis">{it.mark.anchor ? anchorTitle(it.mark.anchor) : it.isle.title}</b>
               </div>
               {it.mark.body && <p style={{ margin: '6px 0', whiteSpace: 'pre-wrap' }}>{it.mark.body}</p>}
               <div className="tiny muted ellipsis">

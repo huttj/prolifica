@@ -128,12 +128,26 @@ export interface Isle extends IsleSummary {
 }
 
 export interface Anchor {
+  /** The element: a named piece, a block of text, or the element around a quote. */
   selector: string
+  /** What the element says: its own label, else the first line of its text. */
   label?: string
+  /** What the piece is: paragraph, quote, item, heading, card, section, chart, …; 'text' for a quote. */
+  kind?: string
   tag?: string
+  /** The element's text (for a quote, the text of the block around it), clipped. */
   text?: string
+  /** The parts in the element, counted: "1 heading, 2 quotes, 3 items". */
+  contains?: string
+  /** A run of text in the element: the words and which occurrence of them (from 1). */
+  quote?: AnchorQuote
   /** The view the piece was marked in, so it can be shown again (see AnchorState). */
   state?: AnchorState
+}
+
+export interface AnchorQuote {
+  text: string
+  nth: number
 }
 
 /**

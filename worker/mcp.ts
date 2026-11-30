@@ -220,9 +220,11 @@ markup) and what they've commented. When you make something new for them, look t
 and lean on those pieces: they are their go-tos.
 
 ## Marks
-star and comment take an optional selector to mark one element instead of the page. Emoji
-reactions go on comments only (react takes a comment id). Comments come in layers (mine,
-author, following, everyone) so busy isles stay quiet.
+star and comment take an optional selector to mark one element instead of the page, and an
+optional quote (words as the page shows them) to mark just that run of text in it. comments()
+gives each comment the piece it is on: its kind, label, quote, the text around it and what it
+contains. Emoji reactions go on comments only (react takes a comment id). Comments come in
+layers (mine, author, following, everyone) so busy isles stay quiet.
 
 ## Images in comments and asks
 People paste images into comments and into what they ask you. Each is their image data (in
@@ -237,6 +239,8 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 const ANCHOR_PROPS = {
   selector: s('CSS selector of one element in the isle, e.g. [data-pid="mood-chart"]. Omit to mean the whole page.'),
   label: s('A short human name for that element, e.g. "mood over time chart"'),
+  quote: s('Words in that element (or in the page, with no selector) to mark just that run of text, copied exactly as the page shows them'),
+  nth: { type: 'integer', description: 'Which occurrence of the quote in the element, from 1 (default 1)' },
 }
 
 const SOURCE_SCHEMA = {
@@ -579,7 +583,14 @@ const sourceBrief = (src: DataSource | null) =>
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined)
-const anchorOf = (a: Record<string, unknown>): Anchor | null => (str(a.selector) ? { selector: str(a.selector)!, label: str(a.label) } : null)
+const anchorOf = (a: Record<string, unknown>): Anchor | null => {
+  const selector = str(a.selector) ?? (str(a.quote) ? 'body' : undefined)
+  if (!selector) return null
+  return { selector, label: str(a.label), ...(str(a.quote) ? { kind: 'text', quote: { text: str(a.quote)!, nth: Number(a.nth) || 1 } } : {}) }
+}
+/** A marked piece as an agent reads it: the element, and the words when the mark is on a run of text. */
+const pieceOf = (key: string, a: Anchor | null) =>
+  key ? { selector: a?.selector ?? key, label: a?.label ?? null, kind: a?.kind ?? null, quote: a?.quote ?? null, text: a?.text ?? null, contains: a?.contains ?? null } : null
 
 function b64decode(b64: string): Uint8Array<ArrayBuffer> {
   const bin = atob(b64.replace(/\s+/g, ''))
@@ -1206,9 +1217,9 @@ async function callTool(env: Env, request: Request, user: UserRow, name: string,
       const layer = (['mine', 'author', 'following', 'everyone'] as const).includes(args.layer as Layer) ? (args.layer as Layer) : 'following'
       const r = await store.marks(String(args.isle ?? ''), layer)
       return text({
-        elements: r.tallies.map((t) => ({ selector: t.anchorKey || null, label: t.anchor?.label ?? null, stars: t.stars, comments: t.comments })),
+        elements: r.tallies.map((t) => ({ ...(pieceOf(t.anchorKey, t.anchor) ?? { selector: null }), stars: t.stars, comments: t.comments })),
         comments: r.comments.map((c) => ({
-          id: c.id, by: c.user.handle, selector: c.anchorKey || null, body: c.body, images: imagesIn(c.body ?? ''), reply_to: c.parentId, at: new Date(c.createdAt).toISOString(),
+          id: c.id, by: c.user.handle, selector: c.anchor?.selector ?? (c.anchorKey || null), on: pieceOf(c.anchorKey, c.anchor), body: c.body, images: imagesIn(c.body ?? ''), reply_to: c.parentId, at: new Date(c.createdAt).toISOString(),
           reactions: Object.fromEntries(Object.entries(c.reactions ?? {}).map(([e, x]) => [e, x.count])),
         })),
         hidden_in_other_layers: r.layers.everyone - r.comments.length,

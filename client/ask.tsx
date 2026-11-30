@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Anchor } from '../shared/types'
+import { anchorBrief, anchorKeyOf, anchorTitle } from '../shared/anchor'
 import { forAi } from '../shared/images'
 import { RichInput } from './RichInput'
 import { ConnectSteps } from './Settings'
@@ -297,9 +298,9 @@ export function AskPopover(props: {
       {pieces && (
         <div className="ask-pieces">
           {pieces.list.map((a, k) => (
-            <span key={a.selector} className="anchor-chip ask-piece">
-              <button className="link-btn ellipsis" onClick={() => pieces.focus(a)} title={a.selector}>✎ {k + 1}. {a.label || a.selector}</button>
-              <button className="link-btn" onClick={() => pieces.remove(a.selector)} aria-label="Leave this piece out"><Icon name="close" /></button>
+            <span key={anchorKeyOf(a)} className="anchor-chip ask-piece">
+              <button className="link-btn ellipsis" onClick={() => pieces.focus(a)} title={a.selector}>✎ {k + 1}. {anchorTitle(a, 80)}</button>
+              <button className="link-btn" onClick={() => pieces.remove(anchorKeyOf(a))} aria-label="Leave this piece out"><Icon name="close" /></button>
             </span>
           ))}
           <button className="btn sm" onClick={pieces.start} title="Point at a part of the page this is about">
@@ -366,7 +367,7 @@ export interface AskPieces {
   picking: boolean
   start: () => void
   cancel: () => void
-  remove: (selector: string) => void
+  remove: (key: string) => void
   clear: () => void
   /** ring it in the isle */
   focus: (a: Anchor) => void
@@ -489,7 +490,7 @@ function usePagePieces(): AskPieces {
   }, [picking])
   const start = useCallback(() => setPicking(true), [])
   const cancel = useCallback(() => setPicking(false), [])
-  const remove = useCallback((sel: string) => setHeld((h) => ({ ...h, list: h.list.filter((a) => a.selector !== sel) })), [])
+  const remove = useCallback((key: string) => setHeld((h) => ({ ...h, list: h.list.filter((a) => anchorKeyOf(a) !== key) })), [])
   const clear = useCallback(() => setHeld({ path: '', list: [] }), [])
   const focus = useCallback((a: Anchor) => {
     const el = document.querySelector(a.selector)
@@ -529,7 +530,7 @@ const pageText = (list: Anchor[]) =>
 
 const piecesText = (list: Anchor[]) =>
   list.length
-    ? `\n\nThis is about ${list.length === 1 ? 'one piece' : 'these pieces'} of the page:\n${list.map((a, k) => `${k + 1}. ${a.label ? `"${a.label}" ` : ''}(${a.selector})`).join('\n')}`
+    ? `\n\nThis is about ${list.length === 1 ? 'one piece' : 'these pieces'} of the page:\n${list.map((a, k) => `${k + 1}. ${anchorBrief(a)}`).join('\n')}`
     : ''
 
 export function AskTopicProvider({ children }: { children: ReactNode }) {

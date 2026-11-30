@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Anchor, Isle, IsleVersion, Mark, TreeNode, Visibility } from '../shared/types'
+import { anchorKeyOf, anchorTitle } from '../shared/anchor'
 import { ago, api, type Layer, type Marks, who } from './api'
 import { navigate } from './navigate'
 import { AskPopover, useAskTopic } from './ask'
@@ -104,13 +105,13 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
     [frameOrigin],
   )
 
-  const ring = useCallback((a: Anchor) => post({ t: 'focus', selector: a.selector, state: a.state, mode: 'ring' }), [post])
+  const ring = useCallback((a: Anchor) => post({ t: 'focus', selector: a.selector, quote: a.quote, state: a.state, mode: 'ring' }), [post])
   const startAskPick = useCallback(() => {
     setPickFor('ask')
     setPicking(true)
   }, [])
   const stopPicking = useCallback(() => setPicking(false), [])
-  const unpickPiece = useCallback((sel: string) => setAskPieces((l) => l.filter((a) => a.selector !== sel)), [])
+  const unpickPiece = useCallback((key: string) => setAskPieces((l) => l.filter((a) => anchorKeyOf(a) !== key)), [])
   const clearPieces = useCallback(() => setAskPieces([]), [])
   const openUseData = useCallback(() => setUseDataOpen(true), [])
   const ownIt = !!isle.data && me?.id === isle.data.owner.id
@@ -144,7 +145,7 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
         setPicking(false)
         if (pickFor === 'ask') {
           const a = m.anchor
-          setAskPieces((l) => (l.some((x) => x.selector === a.selector) ? l : [...l, a]))
+          setAskPieces((l) => (l.some((x) => anchorKeyOf(x) === anchorKeyOf(a)) ? l : [...l, a]))
         } else {
           setActive({ anchor: m.anchor, snippet: m.snippet ?? null })
           setTab('notes')
@@ -157,28 +158,28 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
       if (m.t === 'unfocused') setFocusedComment(null)
       if (m.t === 'open' && m.key) {
         const t = marks?.tallies.find((x) => x.anchorKey === m.key)
-        setActive({ anchor: t?.anchor ?? { selector: m.key }, snippet: null })
+        setActive({ anchor: t?.anchor ?? askPieces.find((a) => anchorKeyOf(a) === m.key) ?? { selector: m.key }, snippet: null })
         setTab('notes')
       }
     }
     window.addEventListener('message', on)
     return () => window.removeEventListener('message', on)
-  }, [frameOrigin, marks, pickFor])
+  }, [frameOrigin, marks, pickFor, askPieces])
 
   // pins on the elements that have marks
   useEffect(() => {
     if (!ready || !marks) return
     // pieces picked for the Ask show as ✎ pins, numbered like the list in the Ask
-    const askPins = new Set(askPieces.map((a) => a.selector))
+    const askPins = new Set(askPieces.map(anchorKeyOf))
     post({
       t: 'pins',
       items: [
-        ...askPieces.map((a, k) => ({ selector: a.selector, text: `✎ ${k + 1}`, title: 'In your ask', mine: true })),
+        ...askPieces.map((a, k) => ({ key: anchorKeyOf(a), selector: a.selector, quote: a.quote, text: `✎ ${k + 1}`, title: 'In your ask', mine: true })),
         ...marks.tallies
         .filter((t) => t.anchorKey && !askPins.has(t.anchorKey))
         .map((t) => {
           const bits = [t.stars ? `★${t.stars}` : '', t.comments ? `💬${t.comments}` : '']
-          return { selector: t.anchorKey, text: bits.filter(Boolean).join(' '), title: t.anchor?.label ?? '', mine: t.starredByMe }
+          return { key: t.anchorKey, selector: t.anchor?.selector ?? t.anchorKey, quote: t.anchor?.quote, text: bits.filter(Boolean).join(' '), title: t.anchor ? anchorTitle(t.anchor) : '', mine: t.starredByMe }
         }),
       ],
     })
@@ -187,10 +188,17 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
   useEffect(() => {
     if (ready) post({ t: 'pick', on: picking })
     if (!picking) return
-    // Escape stops picking from out here too (the isle catches it when it has focus)
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setPicking(false)
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
+    // Escape stops picking from out here too (the isle catches it when it has focus); the keys that make
+    // the piece bigger or smaller go to the isle
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPicking(false)
+      else if (['ArrowUp', 'ArrowDown', '[', ']'].includes(e.key) && !(e.target as Element | null)?.closest?.('input, textarea, [contenteditable]')) {
+        e.preventDefault()
+        post({ t: 'key', key: e.key })
+      }
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
   }, [picking, ready, post])
 
   // #c-<id> deep links
@@ -205,7 +213,7 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
     const c = marks.comments.find((x) => x.id === m[1])
     const root = c?.parentId ? marks.comments.find((x) => x.id === c.parentId) : c
     if (ready && root?.anchor) {
-      post({ t: 'focus', selector: root.anchor.selector, state: root.anchor.state, mode: 'ring' })
+      post({ t: 'focus', selector: root.anchor.selector, quote: root.anchor.quote, state: root.anchor.state, mode: 'ring' })
       setFocusedComment(root.id)
     }
   }, [marks, ready, post])
@@ -231,7 +239,7 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
     loadMarks()
   }
   /** Show a marked piece: the isle restores the view it was marked in, then scrolls to it and rings it. */
-  const focusEl = (anchor: Anchor | null) => post({ t: 'focus', selector: anchor?.selector ?? null, state: anchor?.state, mode: 'ring' })
+  const focusEl = (anchor: Anchor | null) => post({ t: 'focus', selector: anchor?.selector ?? null, quote: anchor?.quote, state: anchor?.state, mode: 'ring' })
   return (
     <div className={`isle-page ${stale ? 'stale' : ''}`}>
       <div className="isle-bar">
@@ -431,7 +439,7 @@ function Notes(props: {
   const [body, setBody] = useState('')
   const [replyTo, setReplyTo] = useState<Mark | null>(null)
   const [busy, setBusy] = useState(false)
-  const key = active?.anchor.selector ?? ''
+  const key = active ? anchorKeyOf(active.anchor) : ''
   const tally = marks?.tallies.find((t) => t.anchorKey === key)
 
   const send = async () => {
@@ -472,7 +480,7 @@ function Notes(props: {
           {active ? (
             <>
               <button className="anchor-chip ellipsis" onClick={() => focusEl(active.anchor)} title={active.anchor.selector}>
-                ◎ {active.anchor.label || active.anchor.selector}
+                ◎ {anchorTitle(active.anchor)}
               </button>
               <span className="grow" />
               <button className="btn ghost sm compose-x" onClick={() => setActive(null)} title="Back to the whole isle" aria-label="Back to the whole isle"><Icon name="close" /></button>
@@ -481,6 +489,7 @@ function Notes(props: {
             <span className="small muted">On the whole isle · or use <Icon name="comment" className="inline-icon" /> above to point at one part</span>
           )}
         </div>
+        {active && <PieceInside anchor={active.anchor} />}
         {active && (
           <div className="row" style={{ marginBottom: 8 }}>
             <button className={`btn sm ${tally?.starredByMe ? 'on' : ''}`} onClick={starPiece}>
@@ -535,7 +544,7 @@ function Notes(props: {
                 setActive({ anchor: t.anchor ?? { selector: t.anchorKey }, snippet: null })
               }}
             >
-              <span className="grow ellipsis small" style={{ fontWeight: 600 }}>◎ {t.anchor?.label || t.anchorKey}</span>
+              <span className="grow ellipsis small" style={{ fontWeight: 600 }}>◎ {t.anchor ? anchorTitle(t.anchor) : t.anchorKey}</span>
               {t.stars > 0 && <span className="stars small"><Icon name="star" filled />{t.stars}</span>}
               {t.comments > 0 && <span className="small muted">💬{t.comments}</span>}
             </div>
@@ -554,7 +563,7 @@ function Notes(props: {
             className={`comment ${root.anchor ? 'anchored' : ''} ${focused === root.id ? 'focused' : ''}`}
             id={`c-${root.id}`}
             onClick={pick(root)}
-            title={root.anchor ? `Show ${root.anchor.label || 'the piece'} in the isle` : undefined}
+            title={root.anchor ? `Show ${anchorTitle(root.anchor, 60)} in the isle` : undefined}
           >
             <CommentLine c={root} isle={isle} onReply={() => setReplyTo(root)} reload={reload} showAnchor={!active} />
             {replies.length > 0 && (
@@ -585,7 +594,7 @@ function CommentLine({ c, isle, onReply, reload, showAnchor }: { c: Mark; isle: 
       </div>
       {showAnchor && c.anchor && (
         <span className="anchor-chip ellipsis" style={{ margin: '4px 0' }}>
-          ◎ {c.anchor.label || c.anchor.selector}
+          ◎ {anchorTitle(c.anchor)}
         </span>
       )}
       <Markdown className="body" text={c.body ?? ''} />
@@ -839,4 +848,11 @@ function RemixPopover({ isle, onClose, onUseData }: { isle: Isle; onClose: () =>
       </div>
     </AskPopover>
   )
+}
+
+/** What a picked piece holds: for a quote, the piece it is in; for an element, its parts. */
+function PieceInside({ anchor }: { anchor: Anchor }) {
+  const line = anchor.quote ? (anchor.label ? `in ${anchor.label}` : '') : anchor.contains ?? ''
+  if (!line) return null
+  return <div className="piece-inside tiny muted ellipsis">{line}</div>
 }
