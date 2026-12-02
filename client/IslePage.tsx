@@ -131,6 +131,39 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
       : null,
   )
 
+  // prolifica.chat(text) in the isle: make a comment by the viewer at once, on the piece the isle sends.
+  // The isle is untrusted, so the app checks the limits again and takes it only just after a click or a
+  // key press in the page (a click in the frame activates this window too).
+  const chatTimes = useRef<number[]>([])
+  const onChat = useRef<(m: { n?: unknown; text?: unknown; anchor?: unknown; snippet?: unknown }) => void>(() => {})
+  onChat.current = async (m) => {
+    const reply = (r: { ok: boolean; error?: string; id?: string; duplicate?: boolean }) => post({ t: 'chatted', n: m.n, ...r })
+    const text = typeof m.text === 'string' ? m.text.trim() : ''
+    if (!isle.data || !text || text.length > 4000) return reply({ ok: false, error: 'the text must have 1 to 4000 characters' })
+    const now = Date.now()
+    chatTimes.current = chatTimes.current.filter((t) => now - t < 10_000)
+    if (chatTimes.current.length >= 10) return reply({ ok: false, error: 'more than 10 calls in 10 seconds' })
+    chatTimes.current.push(now)
+    const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation
+    if (activation && !activation.isActive) return reply({ ok: false, error: 'call it from a click or a key press in the page' })
+    if (!me) {
+      reply({ ok: false, error: 'the viewer is not signed in to Prolifica' })
+      toast('Sign in to send this')
+      navigate(`/login?next=${encodeURIComponent(location.pathname + location.hash)}`)
+      return
+    }
+    const anchor = m.anchor && typeof m.anchor === 'object' && typeof (m.anchor as Anchor).selector === 'string' ? (m.anchor as Anchor) : null
+    try {
+      const c = await api.comment(isle.data.id, text, { anchor, snippet: anchor && typeof m.snippet === 'string' ? m.snippet : undefined, via: 'page' })
+      reply({ ok: true, id: c.id, duplicate: !!c.duplicate })
+      toast(`${c.duplicate ? 'Already sent' : 'Sent as a comment'}: ${text.length > 60 ? text.slice(0, 59) + '…' : text}`)
+      loadMarks()
+    } catch (e) {
+      reply({ ok: false, error: (e as Error).message })
+      toast((e as Error).message)
+    }
+  }
+
   // what the isle tells us
   useEffect(() => {
     const on = (e: MessageEvent) => {
@@ -154,6 +187,7 @@ export function IslePage({ id, family = false }: { id: string; family?: boolean 
       // the isle changed its own hash: put it in the app's URL (unless the URL holds a comment link)
       if (m.t === 'hash' && typeof m.hash === 'string' && m.hash.length < 16000 && (m.hash === '' || m.hash.startsWith('#')) && !/^#c-/.test(location.hash))
         history.replaceState(history.state, '', location.pathname + location.search + m.hash)
+      if (m.t === 'chat') onChat.current(m as Parameters<typeof onChat.current>[0])
       if (m.t === 'pickCancel') setPicking(false)
       if (m.t === 'unfocused') setFocusedComment(null)
       if (m.t === 'open' && m.key) {
@@ -590,6 +624,7 @@ function CommentLine({ c, isle, onReply, reload, showAnchor }: { c: Mark; isle: 
       <div className="head">
         <b><PersonLink person={c.user} /></b>
         {c.user.id === isle.owner.id && <span className="chip">author</span>}
+        {c.via === 'page' && <span className="chip">from the page</span>}
         <span className="tiny muted">{ago(c.createdAt)}</span>
       </div>
       {showAnchor && c.anchor && (

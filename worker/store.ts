@@ -72,6 +72,8 @@ const fail = (status: number, message: string): never => {
 export const MAX_HTML_BYTES = 1024 * 1024
 export const MAX_SNIPPET = 8 * 1024
 export const MAX_COMMENT = 4000
+/** prolifica.chat: the same text from an isle's page within this time makes one comment */
+export const PAGE_REPEAT_MS = 10_000
 export const MAX_INSTRUCTIONS = 16 * 1024
 
 interface DatasetRow {
@@ -145,6 +147,7 @@ interface MarkRow {
   emoji: string | null
   body: string | null
   parent_id: string | null
+  via?: string | null
   created_at: number
   updated_at: number
   deleted_at: number | null
@@ -1862,6 +1865,7 @@ export class Store {
       emoji: r.emoji,
       body: r.body,
       parentId: r.parent_id,
+      ...(r.via === 'page' ? { via: 'page' as const } : {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }
@@ -1937,15 +1941,27 @@ export class Store {
     return on
   }
 
-  async comment(isleId: string, body: string, opts: { anchor?: Anchor | null; replyTo?: string | null; snippet?: string | null }): Promise<Mark> {
+  /**
+   * via 'page': the isle's page made the comment (prolifica.chat), not a reply. The same text from the
+   * page again within PAGE_REPEAT_MS gives back the comment made the first time, with duplicate set.
+   */
+  async comment(isleId: string, body: string, opts: { anchor?: Anchor | null; replyTo?: string | null; snippet?: string | null; via?: 'page' }): Promise<Mark & { duplicate?: boolean }> {
     const me = this.requireViewer()
     await this.visibleIsleRow(isleId)
     const text = body.trim()
     if (!text) fail(400, 'Say something')
     if (text.length > MAX_COMMENT) fail(400, `Comments are ${MAX_COMMENT} characters at most`)
     let anchor = this.cleanAnchor(opts.anchor)
+    const via = opts.via === 'page' ? 'page' : null
+    if (via) {
+      const again = await this.d1
+        .prepare(`SELECT * FROM marks WHERE isle_id = ? AND user_id = ? AND kind = 'comment' AND via = 'page' AND body = ? AND created_at > ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`)
+        .bind(isleId, me.id, text, Date.now() - PAGE_REPEAT_MS)
+        .first<MarkRow>()
+      if (again) return { ...(await this.toMark(again)), duplicate: true }
+    }
     let parentId: string | null = null
-    if (opts.replyTo) {
+    if (opts.replyTo && !via) {
       const parent = await this.d1.prepare(`SELECT * FROM marks WHERE id = ? AND isle_id = ? AND kind = 'comment' AND deleted_at IS NULL`).bind(opts.replyTo, isleId).first<MarkRow>()
       if (!parent) fail(404, 'That comment is gone')
       parentId = parent!.parent_id ?? parent!.id
@@ -1954,8 +1970,8 @@ export class Store {
     const now = Date.now()
     const id = shortId(14)
     await this.d1
-      .prepare(`INSERT INTO marks (id, user_id, isle_id, anchor_key, anchor, snippet, kind, body, parent_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'comment', ?, ?, ?, ?)`)
-      .bind(id, me.id, isleId, anchorKeyOf(anchor), anchor ? JSON.stringify(anchor) : null, opts.snippet?.slice(0, MAX_SNIPPET) ?? null, text, parentId, now, now)
+      .prepare(`INSERT INTO marks (id, user_id, isle_id, anchor_key, anchor, snippet, kind, body, parent_id, via, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'comment', ?, ?, ?, ?, ?)`)
+      .bind(id, me.id, isleId, anchorKeyOf(anchor), anchor ? JSON.stringify(anchor) : null, opts.snippet?.slice(0, MAX_SNIPPET) ?? null, text, parentId, via, now, now)
       .run()
     // only the commenter's own data: naming someone else's private data must not show it
     const images = imagesIn(text)

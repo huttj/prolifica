@@ -359,8 +359,8 @@ api.post('/api/isles/:id/squash', requireAuth, async (request, env, ctx) => {
   return out
 })
 api.post('/api/isles/:id/comments', requireAuth, async (request, env) => {
-  const b = await body<{ anchor?: Anchor; body?: string; replyTo?: string; snippet?: string }>(request)
-  return store(request, env).comment(request.params.id!, String(b.body ?? ''), { anchor: anchorOf(b.anchor), replyTo: b.replyTo ?? null, snippet: b.snippet })
+  const b = await body<{ anchor?: Anchor; body?: string; replyTo?: string; snippet?: string; via?: string }>(request)
+  return store(request, env).comment(request.params.id!, String(b.body ?? ''), { anchor: anchorOf(b.anchor), replyTo: b.replyTo ?? null, snippet: b.snippet, via: b.via === 'page' ? 'page' : undefined })
 })
 api.delete('/api/marks/:id', requireAuth, async (request, env) => {
   await store(request, env).deleteMark(request.params.id!)

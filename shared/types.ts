@@ -172,6 +172,8 @@ export interface Mark {
   emoji: string | null
   body: string | null
   parentId: string | null
+  /** 'page': the isle's page made this comment with prolifica.chat(text), when the viewer clicked a button in it */
+  via?: 'page'
   createdAt: number
   updatedAt: number
   /** emoji reactions on a comment */

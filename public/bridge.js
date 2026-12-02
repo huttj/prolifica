@@ -9,6 +9,18 @@
  *                            returns something JSON-able that says what's showing, set(it) shows it
  *                            again. A mark remembers it, so a comment can bring its piece back.
  *
+ *   prolifica.chat(text, { on })  a request for an agent, from a button ("Do it"): the app makes a comment
+ *                            on the isle at once, by the viewer, with the text. It goes on the element in
+ *                            `on`, else on the piece around the last click (its nearest [data-pid] outside
+ *                            the button), else on the whole isle. Resolves { via: 'comment', id, duplicate }.
+ *                            Agents read it with the MCP comments() tool (via: 'page'). Call it from a click:
+ *                            it fails when the viewer did not just click or press a key in the page, is not
+ *                            signed in (the app then asks them to sign in), the text is empty or over 4000
+ *                            characters, or after 10 calls in 10 seconds. The same text again within 10
+ *                            seconds makes no second comment (duplicate: true). Codinger puts in its own chat,
+ *                            which sends the text to the session beside the page ({ via: 'chat' }).
+ *   prolifica.canChat        true when prolifica.chat can work: the app frames the isle
+ *
  * When the isle is framed by the app it also talks to it over postMessage: element picking
  * (for stars, reactions and comments on one element), pins for the marks already there, and
  * focusing one element: restoring the view it was marked in, then scrolling to it and ringing it.
@@ -90,6 +102,8 @@
 
   const framed = window.parent !== window && !!P.app
   const send = (msg) => window.parent.postMessage({ prolifica: 1, ...msg }, P.app)
+  window.prolifica.chat = chat
+  window.prolifica.canChat = framed
 
   function whenReady(fn) {
     if (document.readyState === 'complete') setTimeout(fn, 50)
@@ -799,6 +813,63 @@
     return shown(el) && (!quote || !!range)
   }
 
+  // ---- prolifica.chat: a request for an agent, made as a comment on the isle ----
+
+  const CHAT_MAX = 4000
+  const CHAT_REPEAT_MS = 10000
+  const CONTROLS = 'button,a,input,select,textarea,label,summary,[role=button],[role=menuitem],[role=option],[role=tab]'
+  let chatN = 0
+  let chatTimes = []
+  let lastClick = null
+  const chatWait = new Map()
+  const chatRecent = new Map()
+
+  // The piece a request is about: the element given, else the named piece the clicked button sits in
+  // (a story card, a row), else the button itself; nothing when the last click is old.
+  function chatPiece(on) {
+    if (on instanceof Element) return on.isConnected ? on : null
+    if (!lastClick || performance.now() - lastClick.at > CHAT_REPEAT_MS || !lastClick.el.isConnected) return null
+    const el = lastClick.el
+    const ctl = el.closest(CONTROLS)
+    const named = ctl ? ctl.parentElement && ctl.parentElement.closest('[data-pid]') : el.closest('[data-pid]')
+    const piece = named || ctl || el
+    return piece === document.body || piece === document.documentElement ? null : piece
+  }
+
+  async function chat(text, opts = {}) {
+    const t = String(text ?? '').trim()
+    if (!framed) throw new Error('prolifica.chat: only works when the Prolifica app shows the isle (see prolifica.canChat)')
+    if (!t) throw new Error('prolifica.chat: the text is empty')
+    if (t.length > CHAT_MAX) throw new Error(`prolifica.chat: the text is longer than ${CHAT_MAX} characters`)
+    const now = performance.now()
+    chatTimes = chatTimes.filter((x) => now - x < 10000)
+    if (chatTimes.length >= 10) throw new Error('prolifica.chat: more than 10 calls in 10 seconds')
+    chatTimes.push(now)
+    for (const [k, v] of chatRecent) if (now - v.at > CHAT_REPEAT_MS) chatRecent.delete(k)
+    const same = chatRecent.get(t)
+    if (same) return same.done.then((r) => ({ ...r, duplicate: true }))
+    const el = chatPiece(opts && opts.on)
+    const n = ++chatN
+    const done = new Promise((ok, no) => {
+      // no answer: the frame is not Prolifica's app (Codinger without its own chat, say)
+      const timer = setTimeout(() => { chatWait.delete(n); no(new Error('prolifica.chat: the app did not answer')) }, 20000)
+      chatWait.set(n, { ok, no, timer })
+      send({ t: 'chat', n, text: t, anchor: el ? anchorFor(el) : null, snippet: el ? snippetOf(el) : null })
+    })
+    chatRecent.set(t, { at: now, done })
+    done.catch(() => chatRecent.delete(t))
+    return done
+  }
+
+  function chatted(m) {
+    const w = chatWait.get(m.n)
+    if (!w) return
+    chatWait.delete(m.n)
+    clearTimeout(w.timer)
+    if (m.ok && typeof m.id === 'string') w.ok({ via: 'comment', id: m.id, duplicate: !!m.duplicate })
+    else w.no(new Error(`prolifica.chat: ${m.error || 'the comment was not made'}`))
+  }
+
   const hashFocus = () => new URLSearchParams(location.hash.slice(1)).get('focus')
   if (!framed) {
     // opened on its own: #focus=<selector> still spotlights one element
@@ -824,6 +895,7 @@
   addEventListener('click', swallow, true)
   addEventListener('click', remember, true)
   addEventListener('change', remember, true)
+  addEventListener('click', (e) => { if (e.isTrusted && !picking && !isOurs(e.target) && e.target instanceof Element) lastClick = { el: e.target, at: performance.now() } }, true)
   // a ring stays until the reader clicks somewhere in the isle
   addEventListener('pointerdown', (e) => { if (focusBox && !focusBox.classList.contains('spot') && !isOurs(e.target) && (focusBox.classList.contains('ring') || focusBox.classList.contains('pf-lines'))) { clearFocus(); send({ t: 'unfocused' }) } }, true)
 
@@ -834,6 +906,7 @@
     if (m.t === 'pick') m.on ? startPicking() : stopPicking()
     else if (m.t === 'key' && typeof m.key === 'string') onKey({ key: m.key, preventDefault() {} })
     else if (m.t === 'pins') setPins(m.items)
+    else if (m.t === 'chatted') chatted(m)
     else if (m.t === 'focus') focusOn(m.selector, m.mode || (m.dim ? 'spot' : 'flash'), m.state, m.quote).then((ok) => send({ t: 'focused', ok, selector: m.selector }))
   })
 

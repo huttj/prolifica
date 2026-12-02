@@ -94,6 +94,11 @@ data: it asks for it by slot name, so anyone can run their own data through it.
   read and restore them, so a comment on a piece in another view can bring it back:
     prolifica.onState({ get: () => ({ tab, filter }), set: (st) => { tab = st.tab; filter = st.filter; render() } })
   Keep the state small and JSON-able. Without it, the URL hash and replayed clicks are tried.
+- A button can ask for an agent's help: on a click, call
+    if (prolifica.canChat) await prolifica.chat('Move ADO 716245 to Ready for QA')
+  In Prolifica this makes a comment on the isle, by the viewer, on the piece the button is in
+  (or { on: element }); agents find it with comments() (via: 'page'). Put all an agent needs
+  in the text. 1 to 4000 characters; the viewer must be signed in.
 - Make it work at any width and in light and dark (prefers-color-scheme). Size charts from
   their container and redraw on resize (a ResizeObserver): isles are shown full-size, as
   thumbnails and inside other pages, and may first run before they have a size.
@@ -225,6 +230,11 @@ optional quote (words as the page shows them) to mark just that run of text in i
 gives each comment the piece it is on: its kind, label, quote, the text around it and what it
 contains. Emoji reactions go on comments only (react takes a comment id). Comments come in
 layers (mine, author, following, everyone) so busy isles stay quiet.
+
+A comment with via: 'page' is a request for an agent: the person clicked a button in the isle
+("Do it", "Move ADO 716245 to Ready for QA") and the page made the comment with
+prolifica.chat(text). Its body says what to do; its piece (on) is where the button was, with
+the text around it. When you have done what it asks, reply to it with what you did.
 
 ## Images in comments and asks
 People paste images into comments and into what they ask you. Each is their image data (in
@@ -567,7 +577,7 @@ const TOOLS = [
   },
   {
     name: 'comments',
-    description: 'Stars and comments (with their reactions) on an isle, per element. Comments by layer: mine, author, following (default), everyone.',
+    description: "Stars and comments (with their reactions) on an isle, per element. Comments by layer: mine, author, following (default), everyone. A comment with via: 'page' is a request the person made with a button in the isle (prolifica.chat), meant for an agent: its body says what to do, and on is the piece the button was in.",
     inputSchema: obj({ isle: s('Isle id'), layer: s('Which comments', { enum: ['mine', 'author', 'following', 'everyone'] }) }, ['isle']),
     annotations: { readOnlyHint: true },
   },
@@ -1219,7 +1229,7 @@ async function callTool(env: Env, request: Request, user: UserRow, name: string,
       return text({
         elements: r.tallies.map((t) => ({ ...(pieceOf(t.anchorKey, t.anchor) ?? { selector: null }), stars: t.stars, comments: t.comments })),
         comments: r.comments.map((c) => ({
-          id: c.id, by: c.user.handle, selector: c.anchor?.selector ?? (c.anchorKey || null), on: pieceOf(c.anchorKey, c.anchor), body: c.body, images: imagesIn(c.body ?? ''), reply_to: c.parentId, at: new Date(c.createdAt).toISOString(),
+          id: c.id, by: c.user.handle, ...(c.via ? { via: c.via } : {}), selector: c.anchor?.selector ?? (c.anchorKey || null), on: pieceOf(c.anchorKey, c.anchor), body: c.body, images: imagesIn(c.body ?? ''), reply_to: c.parentId, at: new Date(c.createdAt).toISOString(),
           reactions: Object.fromEntries(Object.entries(c.reactions ?? {}).map(([e, x]) => [e, x.count])),
         })),
         hidden_in_other_layers: r.layers.everyone - r.comments.length,
