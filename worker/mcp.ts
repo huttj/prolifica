@@ -159,7 +159,7 @@ data: it asks for it by slot name, so anyone can run their own data through it.
   that when new html stops reading a slot).
 
 ## Instructions for agents
-An isle can carry instructions: a short markdown file written for agents, about that one page. What
+An isle can carry instructions: a short markdown file (16 KB at most) written for agents, about that one page. What
 drives its wording (which data fields), what is fixed in the page, the quirks that take an hour to find
 in 90 KB of HTML. get_isle returns them first. Read them before you rebind, remix or edit an isle, and
 trust them over a guess from the page. They go with the page: a rebind, a remix and a propagated page
@@ -439,7 +439,7 @@ const TOOLS = [
     inputSchema: obj({
       id: s('Isle id'),
       edits: { type: 'array', description: 'Edits to the page, applied in order', items: obj({ find: s('Exact text to find (include enough around it to be unique)'), replace: s('What to put instead'), all: { type: 'boolean', description: 'Replace every occurrence' } }, ['find', 'replace']) },
-      instructions: s('Instructions for agents about this page, in markdown: what drives its wording, what is fixed, its quirks (the whole text; "" clears them). Default: the ones of the isle the page came from'),
+      instructions: s('Instructions for agents about this page, in markdown, 16 KB at most: what drives its wording, what is fixed, its quirks (the whole text; "" clears them). Default: the ones of the isle the page came from'),
       instruction_edits: { type: 'array', description: 'Find/replace edits to the instructions, applied in order (instead of instructions)', items: obj({ find: s('Exact text to find'), replace: s('What to put instead'), all: { type: 'boolean' } }, ['find', 'replace']) },
       note: s('What changed, for the version history (or, as a remix, what you changed from the original)'),
       version_note: obj({ version: { type: 'integer', description: 'The version (default: the latest)' }, note: s('The new note for that version ("" clears it)') }, ['note']),
@@ -517,7 +517,7 @@ const TOOLS = [
       description: s('What it shows, in two to four short sentences (blank lines between paragraphs). The data shape it expects goes in the slot descriptions, not here.'),
       slots: { type: 'object', description: 'Slot name -> { kind: csv|json|text|markdown|image|any, description }. On an update (id), only the slots you name change: the others stay, and null removes a slot and unbinds its data. A new isle (parent or from) gets exactly these', additionalProperties: { type: ['object', 'null'] } },
       bindings: { type: 'object', description: 'Slot name -> dataset id. On an update (id), only the slots you name change: the others keep their data, and null unbinds a slot. A new isle (parent or from) gets exactly these', additionalProperties: { type: ['string', 'null'] } },
-      instructions: s('Instructions for agents about this page, in markdown: what drives its wording, what is fixed, its quirks (the whole text; "" clears them). Default: the ones of the isle the page came from'),
+      instructions: s('Instructions for agents about this page, in markdown, 16 KB at most: what drives its wording, what is fixed, its quirks (the whole text; "" clears them). Default: the ones of the isle the page came from'),
       parent: s('The isle this builds on (sets the lineage). An isle of yours with no parent can be given one later, once'),
       from: s('Take the page from this isle instead of passing html'),
       uses: { type: 'array', description: 'Pieces borrowed from other isles', items: obj({ isle: s('Isle id'), ...ANCHOR_PROPS }, ['isle']) },
