@@ -17,6 +17,8 @@ const RETRY_MS = 3 * 60 * 1000
 const MAX_H = 2000
 
 export const shotKey = (isleId: string, version: number) => `shots/${isleId}/v${version}.webp`
+/** The same picture in dark mode, for people whose system is dark; it uses the same rects. */
+export const darkKey = (isleId: string, version: number) => `shots/${isleId}/v${version}.dark.webp`
 /** Where marked pieces sit in the picture, so the library can show just that piece. */
 export const rectsKey = (isleId: string, version: number) => `shots/${isleId}/v${version}.json`
 /** The top of the page at about 1.91:1, as JPEG, for link previews (og:image); not every unfurler takes WebP. */
@@ -40,12 +42,19 @@ interface ShotRow {
 }
 
 /**
- * Take a shot of the isle's current version unless there is one (or, with `retake`, even then: shots
- * from before link previews have no og picture), or one is already being taken.
+ * Take the shots of the isle's current version unless it has them, or they are being taken already.
+ * With `retake`, take only the pictures that the current shot is missing: shots from before link
+ * previews have no og picture, and shots from before dark mode have no dark picture.
  */
 export async function shootIsle(env: Env, isleId: string, islesOrigin: string, retake = false): Promise<void> {
   const row = await env.DB.prepare('SELECT id, version, visibility, shot_version, shot_at, squashes FROM isles WHERE id = ? AND deleted_at IS NULL').bind(isleId).first<ShotRow>()
-  if (!row || (row.shot_version === row.version && !retake)) return
+  if (!row) return
+  const current = row.shot_version === row.version
+  if (current && !retake) return
+  const need = current
+    ? { og: !(await env.BLOBS.head(ogKey(row.id, row.version))), light: false, dark: !(await env.BLOBS.head(darkKey(row.id, row.version))) }
+    : { og: true, light: true, dark: true }
+  if (!need.og && !need.light && !need.dark) return
   const now = Date.now()
   // claim it, so a burst of card views takes one shot, not many
   const claimed = await env.DB.prepare('UPDATE isles SET shot_at = ? WHERE id = ? AND (shot_at IS NULL OR shot_at < ?)')
@@ -57,39 +66,52 @@ export async function shootIsle(env: Env, isleId: string, islesOrigin: string, r
   if (row.visibility === 'private') url += `&g=${encodeURIComponent(await signIsle(env, row.id))}`
   const browser = await puppeteer.launch(env.BROWSER)
   try {
-    const page = await openIsle(browser, url)
-    const marked = await env.DB.prepare(`SELECT DISTINCT json_extract(anchor, '$.selector') AS s FROM marks WHERE isle_id = ? AND anchor IS NOT NULL LIMIT 200`)
-      .bind(row.id)
-      .all<{ s: string | null }>()
-    const og = await page.screenshot({ type: 'jpeg', quality: 80, clip: { x: 0, y: 0, width: SHOT_W, height: OG_H } })
-    await env.BLOBS.put(ogKey(row.id, row.version), og, { httpMetadata: { contentType: 'image/jpeg' } })
-    // the page down to MAX_H (cards show its top; the library crops pieces out of it)
-    const rects = (await page.evaluate(
-      `(() => {
-        const out = {}
-        const add = (sel, el) => { const r = el.getBoundingClientRect(); if (r.width && r.height) out[sel] = [r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round) }
-        for (const el of [...document.querySelectorAll('[data-pid]')].slice(0, 400)) add('[data-pid=' + JSON.stringify(el.getAttribute('data-pid')) + ']', el)
-        for (const sel of ${JSON.stringify(marked.results.map((m) => m.s).filter(Boolean))}) { try { const el = document.querySelector(sel); if (el) add(sel, el) } catch {} }
-        return { height: Math.min(${MAX_H}, Math.max(document.documentElement.scrollHeight, innerHeight)), rects: out }
-      })()`,
-    )) as { height: number; rects: ShotRects['rects'] }
-    const image = await page.screenshot({ type: 'webp', quality: 80, clip: { x: 0, y: 0, width: SHOT_W, height: rects.height }, captureBeyondViewport: true })
-    await env.BLOBS.put(shotKey(row.id, row.version), image, { httpMetadata: { contentType: 'image/webp' } })
-    const meta: ShotRects = { width: SHOT_W, height: rects.height, rects: rects.rects }
-    await env.BLOBS.put(rectsKey(row.id, row.version), JSON.stringify(meta), { httpMetadata: { contentType: 'application/json' } })
+    let page = need.og || need.light ? await openIsle(browser, url, 'light') : null
+    if (page && need.og) {
+      const og = await page.screenshot({ type: 'jpeg', quality: 80, clip: { x: 0, y: 0, width: SHOT_W, height: OG_H } })
+      await env.BLOBS.put(ogKey(row.id, row.version), og, { httpMetadata: { contentType: 'image/jpeg' } })
+    }
+    if (page && need.light) {
+      const marked = await env.DB.prepare(`SELECT DISTINCT json_extract(anchor, '$.selector') AS s FROM marks WHERE isle_id = ? AND anchor IS NOT NULL LIMIT 200`)
+        .bind(row.id)
+        .all<{ s: string | null }>()
+      // the page down to MAX_H (cards show its top; the library crops pieces out of it)
+      const rects = (await page.evaluate(
+        `(() => {
+          const out = {}
+          const add = (sel, el) => { const r = el.getBoundingClientRect(); if (r.width && r.height) out[sel] = [r.left + scrollX, r.top + scrollY, r.width, r.height].map(Math.round) }
+          for (const el of [...document.querySelectorAll('[data-pid]')].slice(0, 400)) add('[data-pid=' + JSON.stringify(el.getAttribute('data-pid')) + ']', el)
+          for (const sel of ${JSON.stringify(marked.results.map((m) => m.s).filter(Boolean))}) { try { const el = document.querySelector(sel); if (el) add(sel, el) } catch {} }
+          return { height: Math.min(${MAX_H}, Math.max(document.documentElement.scrollHeight, innerHeight)), rects: out }
+        })()`,
+      )) as { height: number; rects: ShotRects['rects'] }
+      const image = await page.screenshot({ type: 'webp', quality: 80, clip: { x: 0, y: 0, width: SHOT_W, height: rects.height }, captureBeyondViewport: true })
+      await env.BLOBS.put(shotKey(row.id, row.version), image, { httpMetadata: { contentType: 'image/webp' } })
+      const meta: ShotRects = { width: SHOT_W, height: rects.height, rects: rects.rects }
+      await env.BLOBS.put(rectsKey(row.id, row.version), JSON.stringify(meta), { httpMetadata: { contentType: 'application/json' } })
+    }
+    if (need.dark) {
+      // a fresh load in dark mode: many pages read the scheme only when they start
+      await page?.close()
+      page = await openIsle(browser, url, 'dark')
+      const height = (await page.evaluate(`Math.min(${MAX_H}, Math.max(document.documentElement.scrollHeight, innerHeight))`)) as number
+      const image = await page.screenshot({ type: 'webp', quality: 80, clip: { x: 0, y: 0, width: SHOT_W, height }, captureBeyondViewport: true })
+      await env.BLOBS.put(darkKey(row.id, row.version), image, { httpMetadata: { contentType: 'image/webp' } })
+    }
+    if (current) return
     // (unless its history was squashed meanwhile, renumbering the version this shows)
     const done = await env.DB.prepare('UPDATE isles SET shot_version = ? WHERE id = ? AND version = ? AND squashes = ? AND (shot_version IS NULL OR shot_version < ?)').bind(row.version, row.id, row.version, row.squashes, row.version).run()
     // the og picture stays: a link to that version keeps its own preview
-    if (done.meta.changes && row.shot_version) await env.BLOBS.delete([shotKey(row.id, row.shot_version), rectsKey(row.id, row.shot_version)])
+    if (done.meta.changes && row.shot_version) await env.BLOBS.delete([shotKey(row.id, row.shot_version), rectsKey(row.id, row.shot_version), darkKey(row.id, row.shot_version)])
   } finally {
     await browser.close()
   }
 }
 
-async function openIsle(browser: Browser, url: string) {
+async function openIsle(browser: Browser, url: string, scheme: 'light' | 'dark' = 'light') {
   const page = await browser.newPage()
   await page.setViewport({ width: SHOT_W, height: SHOT_H, deviceScaleFactor: 1 })
-  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }])
   await page.goto(url, { waitUntil: 'networkidle0', timeout: 25_000 }).catch(() => {})
   // let charts finish drawing and anything animated settle
   await new Promise((r) => setTimeout(r, 1500))

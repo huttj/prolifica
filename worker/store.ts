@@ -8,7 +8,7 @@ import type {
 } from '../shared/types'
 import { appOrigin, islesOrigin, quotaFor, signIsle } from './auth'
 import { Db, sha256Hex, shortId, toPerson, type UserRow } from './db'
-import { ogKey, rectsKey, shotKey } from './shots'
+import { darkKey, ogKey, rectsKey, shotKey } from './shots'
 
 /** Data, isles, the lineage graph and marks. Shared by the REST API and the MCP tools, so both obey the same rules. */
 
@@ -1588,7 +1588,7 @@ export class Store {
     const newCur = remap(cur)
     const shotNow = row.shot_version === cur
     if (shotNow) {
-      for (const key of [shotKey, rectsKey]) {
+      for (const key of [shotKey, rectsKey, darkKey]) {
         const obj = await this.env.BLOBS.get(key(id, cur))
         if (obj) await this.env.BLOBS.put(key(id, newCur), await obj.arrayBuffer(), { httpMetadata: obj.httpMetadata })
       }
@@ -1618,7 +1618,7 @@ export class Store {
         .bind(from, to, k, id),
       ...redraws,
     ])
-    if (row.shot_version) await this.env.BLOBS.delete([shotKey(id, row.shot_version), rectsKey(id, row.shot_version)])
+    if (row.shot_version) await this.env.BLOBS.delete([shotKey(id, row.shot_version), rectsKey(id, row.shot_version), darkKey(id, row.shot_version)])
     // each version's og picture moves to its new number; the ones before `to` in the run go
     const ogs: number[] = []
     let cursor: string | undefined

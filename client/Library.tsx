@@ -3,7 +3,7 @@ import type { LibraryItem } from '../shared/types'
 import { anchorTitle } from '../shared/anchor'
 import { ago, api, who } from './api'
 import { navigate } from './navigate'
-import { CopyBlock, ErrorBox, Icon, Link, Thumb, useAsync, useSession } from './ui'
+import { CopyBlock, darkShot, ErrorBox, Icon, Link, Thumb, useAsync, useSession } from './ui'
 
 interface ShotRects {
   width: number
@@ -42,7 +42,10 @@ function Crop({ src, rect, width, height }: { src: string; rect: [number, number
   const cy = Math.max(0, Math.min(height - ch, y + h / 2 - ch / 2))
   return (
     <div className="crop" style={{ aspectRatio: `${cw} / ${ch}` }}>
-      <img src={src} alt="" loading="lazy" style={{ width: `${(width / cw) * 100}%`, left: `${(-cx / cw) * 100}%`, marginTop: `${(-cy / cw) * 100}%` }} />
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcSet={darkShot(src)} />
+        <img src={src} alt="" loading="lazy" style={{ width: `${(width / cw) * 100}%`, left: `${(-cx / cw) * 100}%`, marginTop: `${(-cy / cw) * 100}%` }} />
+      </picture>
     </div>
   )
 }

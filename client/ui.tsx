@@ -131,6 +131,10 @@ export function SizedFrame(props: React.IframeHTMLAttributes<HTMLIFrameElement> 
   return <iframe key={src} ref={ref} {...rest} />
 }
 
+const withParam = (url: string, param: string) => `${url}${url.includes('?') ? '&' : '?'}${param}`
+/** The same picture of an isle, taken in dark mode (the light one until the dark one exists). */
+export const darkShot = (shotUrl: string) => withParam(shotUrl, 'dark')
+
 /**
  * A picture of an isle (a screenshot taken after each publish), showing the top of the page. The
  * first ask for a missing one gets it taken, so it tries once more a little later.
@@ -153,10 +157,15 @@ export function Thumb({ src, title }: { src: string; title?: string }) {
     }, 12_000)
     return () => clearTimeout(t)
   }, [state, attempt])
-  const url = attempt ? `${src}${src.includes('?') ? '&' : '?'}try=${attempt}` : src
+  const url = attempt ? withParam(src, `try=${attempt}`) : src
   return (
     <div className="thumb">
-      {state !== 'missing' && <img src={url} alt="" loading="lazy" decoding="async" onLoad={() => setState('ok')} onError={() => setState('missing')} />}
+      {state !== 'missing' && (
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcSet={darkShot(url)} />
+          <img src={url} alt="" loading="lazy" decoding="async" onLoad={() => setState('ok')} onError={() => setState('missing')} />
+        </picture>
+      )}
       {state !== 'ok' && <div className="ph">{state === 'missing' ? <span className="ellipsis">{title ?? 'No picture yet'}</span> : ''}</div>}
     </div>
   )

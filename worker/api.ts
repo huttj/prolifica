@@ -9,7 +9,7 @@ import { Db, toPerson, type UserRow } from './db'
 import { sendMagicLink, sendStorageGranted, sendStorageRequest } from './email'
 import { isleMarkdown, llmsTxt } from './agent'
 import { badLinkPage, confirmLinkPage } from './pages'
-import { ogKey, rectsKey, shootLater, shootOldLater, shotKey } from './shots'
+import { darkKey, ogKey, rectsKey, shootLater, shootOldLater, shotKey } from './shots'
 import { shotTag, Store, StoreError, type Layer, type PublishInput, type SourceInput } from './store'
 
 type Args = [Env, ExecutionContext]
@@ -298,7 +298,7 @@ api.post('/api/isles/:id/rebind', requireAuth, async (request, env, ctx) => {
   shootLater(ctx, env, isle.id, islesOrigin(request, env))
   return isle
 })
-/** The isle's picture (?og: the JPEG for link previews). Asking for one that's missing or out of date gets a new one taken. */
+/** The isle's picture (?og: the JPEG for link previews; ?dark: the page in dark mode). Asking for one that's missing or out of date gets a new one taken. */
 api.get('/api/isles/:id/shot', async (request, env, ctx) => {
   const row = await store(request, env).visibleIsleRow(request.params.id!)
   if (row.shot_version !== row.version) shootLater(ctx, env, row.id, islesOrigin(request, env))
@@ -314,7 +314,12 @@ api.get('/api/isles/:id/shot', async (request, env, ctx) => {
     shootOldLater(ctx, env, row.id, of, islesOrigin(request, env))
   }
   const rects = q.has('rects')
-  let obj = row.shot_version ? await env.BLOBS.get((rects ? rectsKey : shotKey)(row.id, row.shot_version)) : null
+  // a shot from before dark pictures: the light one meanwhile, and the dark one gets taken
+  const dark = q.has('dark') && !rects && !q.has('og')
+  let obj = dark && row.shot_version ? await env.BLOBS.get(darkKey(row.id, row.shot_version)) : null
+  const fallback = dark && !!row.shot_version && !obj
+  if (fallback && row.shot_version === row.version) shootLater(ctx, env, row.id, islesOrigin(request, env), true)
+  if (!obj && row.shot_version) obj = await env.BLOBS.get((rects ? rectsKey : shotKey)(row.id, row.shot_version))
   let type = rects ? 'application/json' : 'image/webp'
   if (q.has('og') && obj && row.shot_version) {
     const og = await env.BLOBS.get(ogKey(row.id, row.shot_version))
@@ -323,7 +328,7 @@ api.get('/api/isles/:id/shot', async (request, env, ctx) => {
     else if (row.shot_version === row.version) shootLater(ctx, env, row.id, islesOrigin(request, env), true)
   }
   if (!obj) return new Response(rects ? 'null' : 'No picture yet', { status: rects ? 200 : 404, headers: { 'content-type': rects ? 'application/json' : 'text/plain', 'cache-control': 'no-store' } })
-  const final = q.get('v') === shotTag(row) && !(q.has('og') && (type === 'image/webp' || q.has('of')))
+  const final = q.get('v') === shotTag(row) && !fallback && !(q.has('og') && (type === 'image/webp' || q.has('of')))
   const cache = row.visibility === 'private' ? 'private, max-age=600' : final ? 'public, max-age=31536000, immutable' : 'public, max-age=60'
   return new Response(obj.body, { headers: { 'content-type': type, 'cache-control': cache, 'x-content-type-options': 'nosniff' } })
 })
