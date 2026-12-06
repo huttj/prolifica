@@ -4,13 +4,16 @@ import { shotTag, type IsleRow } from './store'
 
 /**
  * isles.prolifica.app: where people's pages run. A different origin from the app, so an isle's
- * script can never read the app's cookies, storage or API as the viewer. It serves three things:
+ * script can never read the app's cookies, storage or API as the viewer. It serves four things:
  *
  *   /<isle>?v=&g=          the page, with the bridge injected
- *   /<isle>/data/<slot>    the data bound to that slot (what prolifica.data() fetches)
+ *   /<isle>/data/<slot>    the data bound to that slot
+ *   /d/<sha256>            data by its hash, for every isle that binds the same bytes (one download for all of them)
  *   /bridge.js             the bridge itself (from the app's static assets)
  *
  * Public and unlisted isles are open to anyone; a private one needs the signed grant (g) the app hands its owner.
+ * The current version of a public or unlisted isle gets its data from /d/<hash>; a private isle and an older
+ * version get it from /<isle>/data/<slot>.
  */
 
 const SECURITY_HEADERS = {
@@ -39,11 +42,55 @@ function notFound(message = 'No such isle') {
   return new Response(message, { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS } })
 }
 
+const IMMUTABLE = 'public, max-age=31536000, immutable'
+
+/** A blob's bytes as data: the same headers on the per-isle route and on /d/<hash>. */
+async function dataResponse(request: Request, env: Env, hash: string, contentType: string, cacheControl: string): Promise<Response> {
+  const etag = `"${hash}"`
+  if (request.headers.get('if-none-match')?.includes(hash)) return new Response(null, { status: 304, headers: { etag, 'cache-control': cacheControl, ...SECURITY_HEADERS } })
+  const obj = await env.BLOBS.get(`blobs/${hash}`)
+  if (!obj) return notFound('The data is missing')
+  const type = contentType.startsWith('text/') && !contentType.includes('charset') ? `${contentType}; charset=utf-8` : contentType
+  return new Response(obj.body, {
+    headers: {
+      'content-type': type,
+      'cache-control': cacheControl,
+      etag,
+      // an svg (or anything) opened directly must not run script with this origin
+      'content-security-policy': "default-src 'none'; img-src * data:; style-src 'unsafe-inline'",
+      'access-control-allow-origin': '*',
+      ...SECURITY_HEADERS,
+    },
+  })
+}
+
+/**
+ * /d/<hash>: anyone may read these bytes, because data with them is public, or a public or unlisted isle
+ * binds data with them now. Bytes that only private isles and private data have are not found here, so a
+ * hash that gets out gives nothing. The content type is the blob's (from its first upload), so the
+ * response is the same for every isle that asks.
+ */
+export async function sharedBlob(request: Request, env: Env, hash: string): Promise<Response> {
+  const row = await env.DB.prepare(
+    `SELECT COALESCE(bl.content_type, d.content_type) AS content_type FROM datasets d LEFT JOIN blobs bl ON bl.hash = d.blob
+     WHERE d.blob = ?1 AND d.deleted_at IS NULL AND (d.public = 1 OR EXISTS (
+       SELECT 1 FROM edges b JOIN isles i ON i.id = b.src_id
+       WHERE b.dst_kind = 'dataset' AND b.dst_id = d.id AND b.rel = 'binds' AND b.src_kind = 'isle' AND i.deleted_at IS NULL AND i.visibility != 'private'))
+     LIMIT 1`,
+  )
+    .bind(hash)
+    .first<{ content_type: string }>()
+  if (!row) return notFound('No such data')
+  return dataResponse(request, env, hash, row.content_type, IMMUTABLE)
+}
+
 export async function handleIslesHost(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url)
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 })
   if (url.pathname === '/bridge.js' || url.pathname === '/favicon.ico') return env.ASSETS.fetch(request)
   if (url.pathname === '/') return Response.redirect(appOrigin(request, env), 302)
+  const shared = /^\/d\/([0-9a-f]{64})$/.exec(url.pathname)
+  if (shared) return sharedBlob(request, env, shared[1]!)
 
   const m = /^\/([a-z0-9]{6,16})(?:\/data\/([A-Za-z_][\w-]{0,40}))?\/?$/.exec(url.pathname)
   if (!m) return notFound()
@@ -76,23 +123,7 @@ export async function handleIslesHost(request: Request, env: Env): Promise<Respo
     // blobs are content-addressed: a URL naming the blob (?h=, which the bridge adds) never changes what it returns
     const h = url.searchParams.get('h')
     const pinned = !!h && h.length >= 12 && d.blob.startsWith(h)
-    const dataCache = pinned && isle.visibility !== 'private' ? 'public, max-age=31536000, immutable' : cache
-    const etag = `"${d.blob}"`
-    if (request.headers.get('if-none-match')?.includes(d.blob)) return new Response(null, { status: 304, headers: { etag, 'cache-control': dataCache, ...SECURITY_HEADERS } })
-    const obj = await env.BLOBS.get(`blobs/${d.blob}`)
-    if (!obj) return notFound('The data is missing')
-    const type = d.content_type.startsWith('text/') && !d.content_type.includes('charset') ? `${d.content_type}; charset=utf-8` : d.content_type
-    return new Response(obj.body, {
-      headers: {
-        'content-type': type,
-        'cache-control': dataCache,
-        etag,
-        // an svg (or anything) opened directly must not run script with this origin
-        'content-security-policy': "default-src 'none'; img-src * data:; style-src 'unsafe-inline'",
-        'access-control-allow-origin': '*',
-        ...SECURITY_HEADERS,
-      },
-    })
+    return dataResponse(request, env, d.blob, d.content_type, pinned && isle.visibility !== 'private' ? IMMUTABLE : cache)
   }
 
   const obj = await env.BLOBS.get(`blobs/${isle.source_blob}`)
@@ -107,6 +138,8 @@ export async function handleIslesHost(request: Request, env: Env): Promise<Respo
       ).results
     : []
   const byId = new Map(bound.map((d) => [d.id, d]))
+  // the current version of a public or unlisted isle reads its data at /d/<hash>, the same URL in every isle with those bytes
+  const shareData = isle.visibility !== 'private' && !old
   const config = {
     isle: { id: isle.id, title: isle.title, version: isle.version },
     version: url.searchParams.get('v'),
@@ -114,7 +147,7 @@ export async function handleIslesHost(request: Request, env: Env): Promise<Respo
     bindings: Object.fromEntries(
       Object.entries(bindings).map(([k, id]) => {
         const d = byId.get(id)
-        return [k, d ? { id, path: d.path, kind: d.kind, contentType: d.content_type, hash: d.blob.slice(0, 16) } : null]
+        return [k, d ? { id, path: d.path, kind: d.kind, contentType: d.content_type, hash: d.blob.slice(0, 16), blob: shareData ? d.blob : undefined } : null]
       }),
     ),
     grant: isle.visibility === 'private' ? grant : null,
@@ -124,6 +157,7 @@ export async function handleIslesHost(request: Request, env: Env): Promise<Respo
   // the same URLs the bridge's dataUrl() builds, for the kinds prolifica.data() fetches
   const preload = Object.entries(config.bindings).flatMap(([slot, b]) => {
     if (!b || b.kind === 'image' || b.kind === 'binary') return []
+    if (b.blob) return [`/d/${b.blob}`]
     const q = new URLSearchParams()
     if (config.version) q.set('v', config.version)
     if (config.grant) q.set('g', config.grant)

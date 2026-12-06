@@ -3,7 +3,8 @@
  *
  *   prolifica.data(slot)     the data bound to a slot: csv -> rows, json -> value, text -> string, image -> URL
  *   prolifica.dataUrl(slot)  its raw URL
- *   prolifica.bindings       {slot: {id, path, kind, contentType, hash}}
+ *   prolifica.bindings       {slot: {id, path, kind, contentType, hash, blob}}; blob (the full hash) only when the
+ *                            data is at /d/<blob>, the one URL for those bytes in every isle (public and unlisted isles)
  *
  *   prolifica.onState({ get, set })  for isles with views (tabs, filters, a selected item): get()
  *                            returns something JSON-able that says what's showing, set(it) shows it
@@ -32,6 +33,12 @@
 
   function dataUrl(slot) {
     if (!(slot in bindings)) throw new Error(`prolifica: this isle has no slot "${slot}" (slots: ${Object.keys(bindings).join(', ') || 'none'})`)
+    // the same bytes in another isle have the same URL, so the browser downloads them once (and matches the page's preload)
+    if (bindings[slot] && bindings[slot].blob) return `/d/${bindings[slot].blob}`
+    return isleDataUrl(slot)
+  }
+
+  function isleDataUrl(slot) {
     const q = new URLSearchParams()
     if (P.version) q.set('v', P.version)
     if (P.grant) q.set('g', P.grant)
@@ -80,7 +87,7 @@
     if (as === 'image' || as === 'binary' || as === 'url') return url
     const key = `${slot}:${as}`
     if (!memo.has(key)) {
-      memo.set(key, fetch(url).then(async (r) => {
+      memo.set(key, fetch(url).then((r) => (r.ok || url === isleDataUrl(slot) ? r : fetch(isleDataUrl(slot)))).then(async (r) => {
         if (!r.ok) throw new Error(`prolifica: could not load slot "${slot}" (${r.status})`)
         const text = await r.text()
         if (as === 'csv') return parseCsv(text)

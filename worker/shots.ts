@@ -166,6 +166,8 @@ export async function checkIsle(env: Env, isle: { id: string; version: number; v
   const errors: string[] = []
   const failed: string[] = []
   const slots: IsleCheck['slots'] = []
+  // data at /d/<hash> does not name its slot; the page's bindings say which slots have that hash
+  const byHash: { hash: string; status: number }[] = []
   const browser = await puppeteer.launch(env.BROWSER)
   try {
     const page = await browser.newPage()
@@ -177,13 +179,18 @@ export async function checkIsle(env: Env, isle: { id: string; version: number; v
     page.on('response', (r) => {
       const m = /\/data\/([A-Za-z_][\w-]{0,40})(\?|$)/.exec(new URL(r.url()).pathname + '?')
       if (m && r.url().startsWith(`${islesOrigin}/${isle.id}/data/`)) slots.push({ slot: m[1]!, status: r.status() })
+      const h = /^\/d\/([0-9a-f]{64})$/.exec(new URL(r.url()).pathname)
+      if (h && r.url().startsWith(`${islesOrigin}/d/`)) byHash.push({ hash: h[1]!, status: r.status() })
       if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) failed.push(`${r.url()} (${r.status()})`.slice(0, 300))
     })
     await page.goto(url, { waitUntil: 'networkidle0', timeout: 25_000 }).catch((e) => errors.push(`load: ${(e as Error).message}`))
     await new Promise((r) => setTimeout(r, Math.max(0, Math.min(8000, opts.wait ?? 1500))))
     const info = (await page.evaluate(
-      `(() => ({ text: (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 1500), sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight }))()`,
-    )) as { text: string; sw: number; sh: number }
+      `(() => ({ text: (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 1500), sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, bindings: (window.__PROLIFICA__ || {}).bindings || {} }))()`,
+    )) as { text: string; sw: number; sh: number; bindings: Record<string, { blob?: string } | null> }
+    for (const { hash, status } of byHash) {
+      for (const [slot, b] of Object.entries(info.bindings)) if (b?.blob === hash) slots.push({ slot, status })
+    }
     const image = (await page.screenshot({ type: 'jpeg', quality: 70 })) as Uint8Array
     return { url, width, height, scheme: opts.dark ? 'dark' : 'light', errors, failed, slots, text: info.text, scroll: { width: info.sw, height: info.sh }, image }
   } finally {
