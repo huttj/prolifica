@@ -420,7 +420,7 @@ export class Unfurls {
       const obj = await this.env.BLOBS.get(key)
       if (obj && row.image_type) return { body: obj.body, type: row.image_type, size: row.image_size ?? 0 }
     }
-    await this.limit()
+    // no limit here: a page gets one image fetch, and reading the page itself was limited
     try {
       const { bytes, type } = await readImage(this.fetcher, row.image_url)
       await this.env.BLOBS.put(key, bytes, { httpMetadata: { contentType: type } })

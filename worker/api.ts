@@ -344,9 +344,12 @@ function unfurls(request: IRequest, env: Env) {
   return new Unfurls(env, appOrigin(request as unknown as Request, env), allow)
 }
 
-function unfurlFailed(e: unknown) {
+function unfurlFailed(e: unknown, image = false) {
   if (!(e instanceof UnfurlError)) throw e
-  return json({ error: e.message }, { status: e.status, headers: { ...OPEN, 'cache-control': e.status === 429 ? 'no-store' : 'public, max-age=3600' } })
+  const headers = { ...OPEN, 'cache-control': e.status === 429 ? 'no-store' : 'public, max-age=3600' }
+  // an <img> gets no body (Chrome's ORB blocks a JSON body for an image); the reason is in a header
+  if (image) return new Response(null, { status: e.status, headers: { ...headers, 'x-unfurl-error': encodeURIComponent(e.message) } })
+  return json({ error: e.message }, { status: e.status, headers })
 }
 
 /** ?url=<page>: what the page says about itself (title, description, site, image), kept 30 days. */
@@ -368,7 +371,7 @@ api.get('/api/unfurl/image', async (request, env) => {
       headers: { ...OPEN, 'content-type': img.type, 'cache-control': 'public, max-age=2592000', 'content-security-policy': "default-src 'none'; sandbox" },
     })
   } catch (e) {
-    return unfurlFailed(e)
+    return unfurlFailed(e, true)
   }
 })
 

@@ -186,6 +186,19 @@ describe('Unfurls', () => {
     await expect(u.get('https://f.example/')).rejects.toMatchObject({ status: 429 })
   })
 
+  it('does not count the image of a page that was read against the limit', async () => {
+    const env = testEnv()
+    let allowed = true
+    const u = new Unfurls(env, ORIGIN, async () => allowed, web({
+      'https://e.example/a': html('<meta property="og:image" content="/a.png">'),
+      'https://e.example/a.png': () => new Response(PNG),
+    }).fetcher)
+    await u.get('https://e.example/a')
+    allowed = false
+    expect((await u.image('https://e.example/a')).type).toBe('image/png')
+    await expect(u.image('https://e.example/new')).rejects.toMatchObject({ status: 429 })
+  })
+
   it('treats a direct image link as its own image', async () => {
     const env = testEnv()
     const u = new Unfurls(env, ORIGIN, async () => true, web({ 'https://e.example/pic.jpg': () => new Response(PNG, { headers: { 'content-type': 'image/jpeg' } }) }).fetcher)
