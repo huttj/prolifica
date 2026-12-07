@@ -11,6 +11,7 @@ import { isleMarkdown, llmsTxt } from './agent'
 import { badLinkPage, confirmLinkPage } from './pages'
 import { darkKey, ogKey, rectsKey, shootLater, shootOldLater, shotKey } from './shots'
 import { shotTag, Store, StoreError, type Layer, type PublishInput, type SourceInput } from './store'
+import { normalizeUrl, UnfurlError, Unfurls } from './unfurl'
 
 type Args = [Env, ExecutionContext]
 type AuthedRequest = IRequest & { user: UserRow; viaToken: boolean }
@@ -332,6 +333,45 @@ api.get('/api/isles/:id/shot', async (request, env, ctx) => {
   const cache = row.visibility === 'private' ? 'private, max-age=600' : final ? 'public, max-age=31536000, immutable' : 'public, max-age=60'
   return new Response(obj.body, { headers: { 'content-type': type, 'cache-control': cache, 'x-content-type-options': 'nosniff' } })
 })
+// ---- link previews (worker/unfurl.ts): the same answer for everyone, so open to scripts on any site ----
+
+const OPEN = { 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'cross-origin' }
+
+function unfurls(request: IRequest, env: Env) {
+  // new fetches only (a kept preview is free): 60 a minute for each visitor's address
+  const ip = request.headers.get('cf-connecting-ip') ?? 'local'
+  const allow = async () => !env.UNFURL_LIMIT || (await env.UNFURL_LIMIT.limit({ key: ip })).success
+  return new Unfurls(env, appOrigin(request as unknown as Request, env), allow)
+}
+
+function unfurlFailed(e: unknown) {
+  if (!(e instanceof UnfurlError)) throw e
+  return json({ error: e.message }, { status: e.status, headers: { ...OPEN, 'cache-control': e.status === 429 ? 'no-store' : 'public, max-age=3600' } })
+}
+
+/** ?url=<page>: what the page says about itself (title, description, site, image), kept 30 days. */
+api.get('/api/unfurl', async (request, env) => {
+  try {
+    const u = unfurls(request, env)
+    const row = await u.get(normalizeUrl(new URL(request.url).searchParams.get('url')))
+    return json(u.preview(row), { headers: { ...OPEN, 'cache-control': row.error ? 'public, max-age=3600' : 'public, max-age=86400' } })
+  } catch (e) {
+    return unfurlFailed(e)
+  }
+})
+
+/** ?url=<page> (the page, not the image): the copy of the page's image, kept 180 days. */
+api.get('/api/unfurl/image', async (request, env) => {
+  try {
+    const img = await unfurls(request, env).image(normalizeUrl(new URL(request.url).searchParams.get('url')))
+    return new Response(img.body, {
+      headers: { ...OPEN, 'content-type': img.type, 'cache-control': 'public, max-age=2592000', 'content-security-policy': "default-src 'none'; sandbox" },
+    })
+  } catch (e) {
+    return unfurlFailed(e)
+  }
+})
+
 api.get('/api/isles/:id/lineage', (request, env) => store(request, env).isleLineage(request.params.id!))
 api.get('/api/isles/:id/marks', (request, env) => {
   const layer = new URL(request.url).searchParams.get('layer') as Layer | null

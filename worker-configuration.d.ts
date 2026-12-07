@@ -7,6 +7,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	EMAIL: SendEmail;
 	BROWSER: BrowserRun;
+	UNFURL_LIMIT: RateLimit;
 	ASSETS: Fetcher;
 	EMAIL_FROM: "Prolifica <hello@prolifica.app>";
 	SITE_URL: "https://prolifica.app";

@@ -99,6 +99,11 @@ data: it asks for it by slot name, so anyone can run their own data through it.
   In Prolifica this makes a comment on the isle, by the viewer, on the piece the button is in
   (or { on: element }); agents find it with comments() (via: 'page'). Put all an agent needs
   in the text. 1 to 4000 characters; the viewer must be signed in.
+- Link cards for any web page (most sites refuse a fetch from a browser):
+    const p = await (await fetch('https://prolifica.app/api/unfurl?url=' + encodeURIComponent(link))).json()
+  gives { url, final_url, title, description, site_name, image, image_source, fetched_at, error }.
+  image is the page's image copied to Prolifica (use it in <img src>), or null. Previews are kept
+  30 days; new links are limited to 60 a minute for each viewer, so ask only for visible links.
 - Make it work at any width and in light and dark (prefers-color-scheme). Size charts from
   their container and redraw on resize (a ResizeObserver): isles are shown full-size, as
   thumbnails and inside other pages, and may first run before they have a size.

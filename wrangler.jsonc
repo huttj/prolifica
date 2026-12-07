@@ -36,6 +36,10 @@
   "r2_buckets": [
     { "binding": "BLOBS", "bucket_name": "prolifica-blobs" }
   ],
+  // new link previews (/api/unfurl) for each visitor's address
+  "ratelimits": [
+    { "name": "UNFURL_LIMIT", "namespace_id": "20261206", "simple": { "limit": 60, "period": 60 } }
+  ],
   // takes the static previews of isles (worker/shots.ts)
   "browser": { "binding": "BROWSER" },
   "send_email": [
