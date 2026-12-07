@@ -275,8 +275,33 @@ export async function readPage(fetcher: Fetcher, url: string): Promise<PageResul
       at = head.refresh
       continue
     }
-    return { final_url: final, title: head.title, description: head.description, site_name: head.site_name ?? site, image_url: head.image }
+    const page = { final_url: final, title: head.title, description: head.description, site_name: head.site_name ?? site, image_url: head.image }
+    return YOUTUBE.test(new URL(final).hostname) ? youtube(fetcher, page) : page
   }
+}
+
+const YOUTUBE = /^((www|m|music)\.)?youtube\.com$|^youtu\.be$/i
+const YOUTUBE_DEFAULT = /^Enjoy the videos and music you love, upload original content/i
+
+/**
+ * YouTube's page gives every Short and every gone video its site-wide description, and a gone or
+ * restricted video the title "- YouTube" with no image. Its oEmbed has the real title and thumbnail;
+ * when oEmbed does not know the video either, the video is unavailable.
+ */
+async function youtube(fetcher: Fetcher, page: PageResult): Promise<PageResult> {
+  if (page.description && YOUTUBE_DEFAULT.test(page.description)) page.description = null
+  if (page.title && page.title !== '- YouTube' && page.image_url) return page
+  const { res } = await fetchChecked(fetcher, `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(page.final_url)}`, 'application/json')
+  const { bytes } = await readUpTo(res, 64 * 1024)
+  if (!res.ok) throw new Error('YouTube says this video is unavailable')
+  let o: { title?: unknown; thumbnail_url?: unknown; provider_name?: unknown }
+  try {
+    o = JSON.parse(new TextDecoder().decode(bytes))
+  } catch {
+    throw new Error('YouTube says this video is unavailable')
+  }
+  const thumb = typeof o.thumbnail_url === 'string' && /^https:\/\//.test(o.thumbnail_url) ? o.thumbnail_url : null
+  return { ...page, title: clean(typeof o.title === 'string' ? o.title : undefined, 300) ?? null, site_name: 'YouTube', image_url: page.image_url ?? thumb }
 }
 
 /** The type of a raster image from its first bytes, or null. Only these are kept and served. */

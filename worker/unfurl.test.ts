@@ -191,4 +191,23 @@ describe('Unfurls', () => {
     const u = new Unfurls(env, ORIGIN, async () => true, web({ 'https://e.example/pic.jpg': () => new Response(PNG, { headers: { 'content-type': 'image/jpeg' } }) }).fetcher)
     expect(await u.get('https://e.example/pic.jpg')).toMatchObject({ title: 'pic.jpg', image_url: 'https://e.example/pic.jpg' })
   })
+
+  it("drops YouTube's default description, and asks oEmbed when the page has no title or image", async () => {
+    const env = testEnv()
+    const generic = 'Enjoy the videos and music you love, upload original content, and share it all with friends, family, and the world on YouTube.'
+    const oembed = (id: string) => `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/shorts/${id}`)}`
+    const { calls, fetcher } = web({
+      'https://youtube.com/shorts/ok': redirect('https://www.youtube.com/shorts/ok'),
+      'https://www.youtube.com/shorts/ok': html(`<meta property="og:title" content="unlimited basil"><meta property="og:image" content="https://i.ytimg.com/vi/ok/hq.jpg"><meta property="og:description" content="${generic}">`),
+      'https://www.youtube.com/shorts/bare': html(`<title>- YouTube</title><meta name="description" content="${generic}">`),
+      [oembed('bare')]: () => Response.json({ title: 'Real &amp; title', thumbnail_url: 'https://i.ytimg.com/vi/bare/hq2.jpg' }),
+      'https://www.youtube.com/shorts/gone': html(`<title>- YouTube</title><meta name="description" content="${generic}">`),
+      [oembed('gone')]: () => new Response('Not Found', { status: 404 }),
+    })
+    const u = new Unfurls(env, ORIGIN, async () => true, fetcher)
+    expect(await u.get('https://youtube.com/shorts/ok')).toMatchObject({ title: 'unlimited basil', description: null, image_url: 'https://i.ytimg.com/vi/ok/hq.jpg' })
+    expect(calls.some((c) => c.includes('oembed'))).toBe(false)
+    expect(await u.get('https://www.youtube.com/shorts/bare')).toMatchObject({ title: 'Real & title', description: null, site_name: 'YouTube', image_url: 'https://i.ytimg.com/vi/bare/hq2.jpg', error: null })
+    expect(await u.get('https://www.youtube.com/shorts/gone')).toMatchObject({ title: null, error: 'YouTube says this video is unavailable' })
+  })
 })
