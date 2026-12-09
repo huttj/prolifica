@@ -3,7 +3,7 @@ import { COLLECTION_METHODS, type CollectionMethod, type SiteCollector } from '.
 import { ago, api, fmtBytes, who } from './api'
 import { AskPopoverButton } from './ask'
 import { FoldedMarkdown } from './Markdown'
-import { navigate } from './navigate'
+import { navigate, useTitle } from './navigate'
 import { BookmarkletLink, isBookmarklet } from './Sources'
 import { CopyBlock, ErrorBox, Icon, IsleCard, Link, useAsync, useSession } from './ui'
 
@@ -123,6 +123,7 @@ function Collector({ c, rank, site }: { c: SiteCollector; rank: number; site: st
 export function SitePage({ site }: { site: string }) {
   const { me } = useSession()
   const info = useAsync(() => api.site(site), [site, me?.id])
+  useTitle(info.loading ? undefined : info.data?.site)
   if (info.error) return <div className="wrap" style={{ paddingTop: 30 }}><ErrorBox error={info.error} /></div>
   if (!info.data) return <div className="wrap muted" style={{ paddingTop: 30 }}>Loading…</div>
   const s = info.data

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Anchor, Isle, IsleVersion, Mark, TreeNode, Visibility } from '../shared/types'
 import { anchorKeyOf, anchorTitle } from '../shared/anchor'
 import { ago, api, type Layer, type Marks, who } from './api'
-import { navigate } from './navigate'
+import { navigate, useTitle } from './navigate'
 import { AskPopover, useAskTopic } from './ask'
 import { DataModal } from './DataPages'
 import { FoldedMarkdown, Markdown } from './Markdown'
@@ -31,6 +31,7 @@ const readPanelWidth = () => { try { const n = Number(localStorage.getItem(PANEL
 export function IslePage({ id, family = false }: { id: string; family?: boolean }) {
   const { me, toast } = useSession()
   const isle = useAsync(() => api.isle(id), [id, me?.id])
+  useTitle(isle.data?.id === id ? isle.data.title : undefined)
   const [layer, setLayer] = useState<Layer>('following')
   const [marks, setMarks] = useState<Marks | null>(null)
   const [tab, setTab] = useState<Tab | null>(() => (window.innerWidth > 860 ? 'notes' : null))

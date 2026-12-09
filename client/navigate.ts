@@ -22,6 +22,17 @@ export function usePath(): { path: string; query: URLSearchParams } {
   return loc
 }
 
+/** The tab's title while a page shows; undefined (still loading) gives the plain "Prolifica". Off: leave it alone. */
+export function useTitle(title: string | null | undefined, on = true) {
+  useEffect(() => {
+    if (!on) return
+    document.title = title ? `${title} · Prolifica` : 'Prolifica'
+    return () => {
+      document.title = 'Prolifica'
+    }
+  }, [title, on])
+}
+
 /** Plain <a> for the router: new tabs and modified clicks still work. */
 export function onLinkClick(e: React.MouseEvent<HTMLAnchorElement>) {
   const a = e.currentTarget

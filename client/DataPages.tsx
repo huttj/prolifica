@@ -5,7 +5,7 @@ import { COLLECTION_METHODS, type CollectionMethod, type Dataset, type TreeNode 
 import { ago, api, fmtBytes, type SourcePatch, who } from './api'
 import { JsonView } from './JsonView'
 import { FoldedMarkdown, Markdown } from './Markdown'
-import { navigate } from './navigate'
+import { navigate, useTitle } from './navigate'
 import { AskPopoverButton, useAskTopic } from './ask'
 import { DataTree } from './DataTree'
 import { ThreadView } from './Tree'
@@ -250,6 +250,8 @@ function Transform({ text }: { text: string }) {
 export function DataDetail({ id, framed = false, onClose, onChanged }: { id: string; framed?: boolean; onClose?: () => void; onChanged?: () => void }) {
   const { me, toast, refresh } = useSession()
   const ds = useAsync(() => api.dataset(id), [id, me?.id])
+  // a dataset in a side panel or modal leaves the tab's title to the page under it
+  useTitle(ds.data?.id === id ? ds.data.path : undefined, !framed)
   const lineage = useAsync(() => api.dataLineage(id), [id, me?.id])
   if (ds.error) return <div style={{ paddingTop: 30 }}><ErrorBox error={ds.error} /></div>
   if (!ds.data) return <div className="muted" style={{ paddingTop: 30 }}>Loading…</div>

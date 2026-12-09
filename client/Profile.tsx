@@ -4,12 +4,14 @@ import { DataPanel } from './DataPages'
 import { DataTree } from './DataTree'
 import { Board } from './Library'
 import { Linkified } from './Markdown'
-import { navigate } from './navigate'
+import { navigate, useTitle } from './navigate'
 import { ErrorBox, IsleCard, Link, useAsync, useSession } from './ui'
 
 export function Profile({ handle, tab }: { handle: string; tab: string | null }) {
   const { me } = useSession()
   const person = useAsync(() => api.person(handle), [handle, me?.id])
+  const shown = person.loading ? undefined : person.data?.person
+  useTitle(shown && (shown.name ?? who(shown)))
   const which = tab === 'data' || tab === 'stars' ? tab : 'isles'
   const isles = useAsync(() => (which === 'isles' ? api.isles({ handle, limit: 100 }) : Promise.resolve([])), [handle, which, me?.id])
   const data = useAsync(() => (which === 'data' ? api.data({ handle }) : Promise.resolve([])), [handle, which, me?.id])

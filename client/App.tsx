@@ -109,6 +109,12 @@ export function App() {
 
   let page: React.ReactNode
   let m: RegExpExecArray | null
+  // the tab's title for pages with a fixed name; the isle, data, profile and site pages set their own
+  const fixedTitles: Record<string, string | null> = { '/': null, '/data': 'My data', '/library': 'Library', '/map': 'Map', '/tree': 'Map', '/sites': 'Sites', '/settings': 'Settings', '/connect': 'Connect', '/admin': 'People', '/login': 'Sign in' }
+  const fixedTitle = Object.hasOwn(fixedTitles, path) ? fixedTitles[path] : undefined
+  useEffect(() => {
+    if (fixedTitle !== undefined) document.title = fixedTitle ? `${fixedTitle} · Prolifica` : 'Prolifica'
+  }, [fixedTitle])
   if (path === '/') page = <Home />
   else if ((m = /^\/i\/([a-z0-9]+)\/?$/.exec(path))) page = <IslePage id={m[1]!} />
   else if ((m = /^\/i\/([a-z0-9]+)\/family\/?$/.exec(path))) page = <IslePage id={m[1]!} family />
